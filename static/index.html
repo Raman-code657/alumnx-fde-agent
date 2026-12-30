@@ -1,0 +1,65 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Alumnx AI Labs Assistant</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px system-ui;background:#efeae2;color:#111b21;height:100dvh;display:flex;flex-direction:column}
+header,footer{display:flex;gap:8px;padding:10px;align-items:center;background:#008069;color:#fff}header b{flex:1}footer{background:#f0f2f5}
+button,select,input,.clip{font:inherit;border:1px solid #ccd;border-radius:8px;padding:6px 10px;background:#fff;color:#111b21;cursor:pointer;min-width:0}
+#text{flex:1}#log,#dash{flex:1;overflow:auto;padding:14px}#log{display:flex;flex-direction:column;gap:6px}
+.m{max-width:min(85%,620px);padding:8px 10px;border-radius:8px;background:#fff;white-space:pre-wrap;overflow-wrap:anywhere}.me{align-self:flex-end;background:#d9fdd3}
+.m small{display:block;color:#667781;font-size:12px;margin-top:4px}.on{background:#d9fdd3;border-color:#008069}
+table{border-collapse:collapse;background:#fff;width:100%;margin-bottom:16px}td,th{border-bottom:1px solid #eee;padding:6px;text-align:left}
+.scroll{overflow-x:auto}[hidden]{display:none!important}
+</style>
+<header><b>Alumnx AI Labs</b><select id="chats" aria-label="Chat history"></select><button id="new">New chat</button><button id="admin">Dashboard</button></header>
+<div id="log"></div>
+<div id="dash" hidden><label class="clip">Add business document<input id="doc" type="file" accept=".pdf,.docx,.txt" hidden></label><div id="stats"></div></div>
+<footer><label class="clip" title="Upload resume">📎<input id="cv" type="file" accept=".pdf,.docx" hidden></label><input id="text" placeholder="Type a message" maxlength="2000"><button id="send">Send</button></footer>
+<script>
+const $=id=>document.getElementById(id),rid=()=>crypto.randomUUID();
+const uid=localStorage.uid||(localStorage.uid=rid());let sid=localStorage.sid||(localStorage.sid=rid()),pw="",busy=false;
+const el=(tag,text,parent,cls)=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;parent?.append(e);return e};
+async function api(url,body,headers={}){
+  const json=body&&!(body instanceof FormData);
+  const r=await fetch(url,{method:body?"POST":"GET",body:json?JSON.stringify(body):body,headers:{...headers,...(json&&{"Content-Type":"application/json"})}});
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof d.detail=="string"?d.detail:"Request failed. Try again.");return d}
+function show(m){
+  el("div",m.question,$("log"),"m me");const b=el("div",m.answer,$("log"),"m");
+  for(const j of m.jobs){const d=el("div","",b);const a=el("a",`${j.title} at ${j.company} (${j.score}% fit)`,d);
+    if(/^https?:/.test(j.url))a.href=j.url;a.target="_blank";a.rel="noopener";el("small",`${j.why} Gap: ${j.gap}`,d)}
+  const f=el("small","",b);
+  for(const [v,icon] of [["happy","🙂 Happy"],["neutral","😐 Neutral"],["not happy","🙁 Not happy"]]){
+    const x=el("button",icon,f,m.feedback==v?"on":"");x.onclick=async()=>{await api("/api/feedback",{uid,id:m.id,value:v});
+      [...f.children].forEach(c=>c.className="");x.className="on"}}
+  const sum=k=>m.usage.reduce((a,u)=>a+u[k],0),d=el("details","",el("small","",b));
+  el("summary",`${sum("tin")} in, ${sum("tout")} out, $${sum("cost").toFixed(6)}`,d);
+  m.usage.forEach(u=>el("div",`${u.stage}: ${u.tin} / ${u.tout}, $${u.cost.toFixed(6)}`,d));
+  total.n+=sum("tin")+sum("tout");total.c+=sum("cost");$("text").placeholder=`Message (chat so far: ${total.n} tokens, $${total.c.toFixed(5)})`;
+  $("log").scrollTop=$("log").scrollHeight}
+let total={n:0,c:0};
+async function load(){
+  localStorage.sid=sid;total={n:0,c:0};$("log").textContent="";
+  const list=await api(`/api/sessions?uid=${uid}`);$("chats").textContent="";
+  if(!list.some(s=>s.id==sid))list.unshift({id:sid,title:"New chat"});
+  list.forEach(s=>el("option",s.title,$("chats")).value=s.id);$("chats").value=sid;
+  (await api(`/api/history?uid=${uid}&sid=${sid}`)).forEach(show);
+  if(!$("log").children.length)el("div","Hi! Ask me about Alumnx programs, or attach your resume with 📎 to find jobs.",$("log"),"m")}
+async function run(label,job){
+  if(busy)return;busy=true;const w=el("div",label,$("log"),"m");$("log").scrollTop=1e9;
+  try{const m=await job();await load();return m}catch(e){w.textContent=e.message}finally{busy=false}}
+function send(){const text=$("text").value.trim();if(!text||busy)return;$("text").value="";run("Typing…",()=>api("/api/chat",{uid,sid,text}))}
+$("send").onclick=send;$("text").onkeydown=e=>{if(e.key=="Enter")send()};
+$("cv").onchange=e=>{const f=new FormData();f.append("uid",uid);f.append("sid",sid);f.append("file",e.target.files[0]);e.target.value="";run("Reading your resume…",()=>api("/api/resume",f))};
+$("new").onclick=()=>{sid=rid();load()};$("chats").onchange=e=>{sid=e.target.value;load()};
+async function dash(){
+  const s=await api("/api/stats",null,{"X-Admin":pw});$("stats").textContent="";
+  for(const [name,list] of Object.entries(s)){el("h3",name.replaceAll("_"," "),$("stats"));
+    if(!list.length){el("p","No data yet.",$("stats"));continue}
+    const t=el("table","",el("div","",$("stats"),"scroll")),h=el("tr","",t);Object.keys(list[0]).forEach(k=>el("th",k.replaceAll("_"," "),h));
+    list.forEach(r=>{const tr=el("tr","",t);Object.values(r).forEach(v=>el("td",v??"",tr))})}}
+$("admin").onclick=async()=>{
+  const open=$("dash").hidden;
+  if(open&&!pw){pw=$("text").value;$("text").value="";if(!pw){$("text").type="password";$("text").placeholder="Type admin password, then press Dashboard";return}}
+  try{if(open)await dash();$("dash").hidden=!open;$("log").hidden=open;$("text").type="text"}catch(e){pw="";alert(e.message)}};
+$("doc").onchange=async e=>{const f=new FormData();f.append("file",e.target.files[0]);e.target.value="";
+  try{const r=await api("/api/documents",f,{"X-Admin":pw});alert(`Added ${r.chunks} sections`);dash()}catch(x){alert(x.message)}};
+load();
+</script>
